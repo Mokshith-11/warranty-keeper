@@ -1,5 +1,5 @@
 import { begin, test } from './helpers'
-test('begin', async ({ page }, info) => {
+test('begin', async ({ page }) => {
   let loads = 0
   page.on('framenavigated', () => loads++)
   try {

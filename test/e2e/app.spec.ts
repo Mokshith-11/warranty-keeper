@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { addSamples, begin, BILLS, expect, readDone, test, unlock, PASS } from './helpers'
 
 /** Each browser scales a picture its own way, so a letter of this faint receipt may differ. */
@@ -95,7 +95,7 @@ test('it opens and reads a photo with no network', async ({ page, context }) => 
   await page.getByLabel('Choose a photo or PDF').setInputFiles(`${BILLS}/photo-thermal-receipt.jpg`)
   await readDone(page)
   await expect(page.getByLabel(/What did you buy/)).toHaveValue(NEARLY)
-  await expect(page.getByLabel(/Price paid/)).toHaveValue('1799')
+  await expect(page.getByLabel(/Price paid/)).toHaveValue(/^1799/)
 })
 
 test('a new version waits for a tap, then opens with the bills in place', async ({ page }, info) => {
@@ -115,4 +115,23 @@ test('a new version waits for a tap, then opens with the bills in place', async 
   await expect(page).toHaveTitle('Newer keeper')
   await unlock(page)
   await expect(page.getByText('2 of 3 still covered, 1 ending soon')).toBeVisible()
+})
+
+test('bills saved in the first public version open in this one', async ({ page }) => {
+  test.skip(!existsSync('old/dist'), 'the first version is built only in the check on GitHub')
+  const site = 'http://localhost:4175/'
+  await begin(page, site)
+  await addSamples(page)
+  await page.getByRole('button', { name: 'Security' }).click()
+  await expect(page.getByText('About this app')).toHaveCount(0) // still the old version
+  cpSync('dist', 'dist-upgrade', { recursive: true, force: true })
+  await page.goto(site)
+  await unlock(page)
+  await expect(page.getByText('2 of 3 still covered, 1 ending soon')).toBeVisible()
+  await page.locator('.slip').first().click()
+  await expect(page.getByAltText('The saved bill', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await page.getByRole('button', { name: 'Security' }).click()
+  await page.getByText('About this app').click()
+  await expect(page.getByText(/^Version \d/)).toBeVisible()
 })

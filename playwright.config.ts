@@ -16,9 +16,17 @@ export default defineConfig({
     { name: 'android', use: { ...devices['Pixel 7'] } },
     { name: 'iphone', use: { ...devices['iPhone 15'] } },
   ],
+  // More than one server on purpose, so Vite's one-at-a-time lock is off. Tests change the last two
+  // folders while the app is open, to try an update and the move from the first public version.
   webServer: [
     { command: 'npx vite preview --port 4173 --strictPort --bypass-lock', url: 'http://localhost:4173/' },
-    // Two servers on purpose, so Vite's one-at-a-time lock is off. The second is a copy that one test replaces with a "new version" while the app is open.
-    { command: 'node test/e2e/copy-build.mjs && npx vite preview --outDir dist-next --port 4174 --strictPort --bypass-lock', url: 'http://localhost:4174/' },
+    {
+      command: 'node test/e2e/copy-build.mjs && npx vite preview --outDir dist-next --port 4174 --strictPort --bypass-lock',
+      url: 'http://localhost:4174/',
+    },
+    {
+      command: 'node test/e2e/copy-build.mjs && npx vite preview --outDir dist-upgrade --port 4175 --strictPort --bypass-lock',
+      url: 'http://localhost:4175/',
+    },
   ],
 })

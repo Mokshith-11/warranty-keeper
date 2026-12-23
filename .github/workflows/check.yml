@@ -44,6 +44,11 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps ${{ matrix.engine }}
       - run: npm run build
+      - name: Build the first public version, to check that its bills still open
+        run: |
+          git fetch --depth 1 origin 36aa9b954a6ed8b0328bc6d945e93122fdc51cf3
+          git worktree add old FETCH_HEAD
+          cd old && npm ci && npm run build
       - run: npm run e2e -- --project=${{ matrix.project }}
       - uses: actions/upload-artifact@v7
         if: always()

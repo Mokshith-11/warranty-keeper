@@ -27,7 +27,6 @@ export async function openBillFile(file: File): Promise<Opened> {
   canvas.width = Math.round(bitmap.width * scale)
   canvas.height = Math.round(bitmap.height * scale)
   const ctx = canvas.getContext('2d')!
-  ctx.imageSmoothingQuality = 'high' // Safari's default blurs small print
   ctx.fillStyle = '#fff'
   ctx.fillRect(0, 0, canvas.width, canvas.height)
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
@@ -157,28 +156,44 @@ async function forReading(image: Blob): Promise<HTMLCanvasElement> {
   ctx.drawImage(bitmap, 0, 0, w, h)
   bitmap.close()
 
-  // The lighting, taken from a tiny blurred copy where the print has vanished.
-  const small = document.createElement('canvas')
-  small.width = Math.max(8, Math.round(w / 48))
-  small.height = Math.max(8, Math.round(h / 48))
-  const sctx = small.getContext('2d')!
-  sctx.imageSmoothingQuality = 'high' // an average of the paper, not a few stray dots of print
-  sctx.drawImage(canvas, 0, 0, small.width, small.height)
-  const light = document.createElement('canvas')
-  light.width = w
-  light.height = h
-  const lctx = light.getContext('2d', { willReadFrequently: true })!
-  lctx.imageSmoothingQuality = 'high'
-  lctx.drawImage(small, 0, 0, w, h)
-
   const px = ctx.getImageData(0, 0, w, h)
-  const bg = lctx.getImageData(0, 0, w, h).data
   const p = px.data
-  for (let i = 0; i < p.length; i += 4) {
-    const v = p[i]! * 0.299 + p[i + 1]! * 0.587 + p[i + 2]! * 0.114
-    const b = bg[i]! * 0.299 + bg[i + 1]! * 0.587 + bg[i + 2]! * 0.114
-    const out = Math.max(0, Math.min(255, (v / Math.max(b, 24)) * 235))
-    p[i] = p[i + 1] = p[i + 2] = out
+  const grey = new Uint8ClampedArray(w * h)
+  for (let i = 0, j = 0; j < grey.length; i += 4, j++) grey[j] = p[i]! * 0.299 + p[i + 1]! * 0.587 + p[i + 2]! * 0.114
+
+  // The lighting: the average of each 48 pixel tile, where the print has vanished. Worked out here
+  // and not by the canvas, because every browser shrinks a picture its own way.
+  const across = Math.max(2, Math.round(w / 48))
+  const down = Math.max(2, Math.round(h / 48))
+  const sum = new Float64Array(across * down)
+  const n = new Float64Array(across * down)
+  for (let y = 0; y < h; y++) {
+    const row = Math.floor((y * down) / h) * across
+    for (let x = 0; x < w; x++) {
+      const tile = row + Math.floor((x * across) / w)
+      sum[tile]! += grey[y * w + x]!
+      n[tile]! += 1
+    }
+  }
+  const light = sum.map((v, i) => v / n[i]!)
+  /** Where a pixel falls between the middles of two tiles: the first tile, and the share of the second. */
+  const between = (at: number, size: number, tiles: number): [number, number] => {
+    const t = Math.min(tiles - 1, Math.max(0, ((at + 0.5) * tiles) / size - 0.5))
+    const first = Math.min(tiles - 2, Math.floor(t))
+    return [first, t - first]
+  }
+  const columns = Array.from({ length: w }, (_, x) => between(x, w, across))
+  for (let y = 0; y < h; y++) {
+    const [ty, fy] = between(y, h, down)
+    const top = ty * across
+    for (let x = 0; x < w; x++) {
+      const [tx, fx] = columns[x]!
+      const a = light[top + tx]! * (1 - fx) + light[top + tx + 1]! * fx
+      const b = light[top + across + tx]! * (1 - fx) + light[top + across + tx + 1]! * fx
+      const at = y * w + x
+      const out = (grey[at]! / Math.max(a * (1 - fy) + b * fy, 24)) * 235
+      p[at * 4] = p[at * 4 + 1] = p[at * 4 + 2] = out // the array itself keeps it within 0 to 255
+    }
   }
   ctx.putImageData(px, 0, 0)
   return canvas

@@ -8,3 +8,5 @@ playwright-report/
 *.local
 .env*
 dist-next/
+dist-upgrade/
+old/

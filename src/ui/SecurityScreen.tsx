@@ -5,7 +5,7 @@ import { offline } from '../lib/offline'
 import { isInstalled } from '../lib/phone'
 import { isTrialCopy, saveFile } from '../lib/saveFile'
 import type { Vault } from '../lib/store'
-import type { Day, Item } from '../lib/types'
+import { stampOf, type Day, type Item } from '../lib/types'
 import { RecoveryCode, SecretField, useNewPasscode } from './Gate'
 import { FilePick, KeepIt, TopBar } from './parts'
 
@@ -72,7 +72,8 @@ function Backup(p: Props) {
   // Whether the browser promised not to clear this app's data when the phone runs low on space.
   useEffect(() => void navigator.storage?.persisted?.().then((yes) => setCleared(!yes)).catch(() => {}), [])
   // A backup made before the latest change would miss it.
-  useEffect(() => setReady(undefined), [p.items])
+  const contents = p.items.map((i) => `${i.id}:${stampOf(i)}`).join()
+  useEffect(() => setReady(undefined), [contents])
 
   const submit = (e: FormEvent) => {
     e.preventDefault()

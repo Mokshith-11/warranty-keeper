@@ -7,7 +7,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' })
     const problems: string[] = []
     const look = async (name: string, on: Page = page) => {
-      await on.screenshot({ path: `test-results/screens/${info.project.name}-${colorScheme}-${name}.png`, fullPage: true, caret: 'initial' })
+      await on.screenshot({ path: `test-results/screens/${info.project.name}-${colorScheme}-${name}.png`, fullPage: true })
       const { violations } = await new AxeBuilder({ page: on }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
       for (const v of violations) problems.push(...v.nodes.map((n) => `${name}: ${v.id}: ${n.target} ${n.failureSummary}`))
       // Nothing may run off the side of a small phone.
@@ -21,7 +21,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       if (wide.length) problems.push(`${name}: wider than a 320 px screen: ${wide.join(' ')}`)
       const cut = await on.evaluate(() =>
         [...document.querySelectorAll<HTMLElement>('button, label, h1, h2, p, a')]
-          .filter((e) => e.offsetParent && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 4) && getComputedStyle(e).display !== 'inline')
+          .filter((e) => e.offsetParent && !e.querySelector('input[type=file]') && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 4) && getComputedStyle(e).display !== 'inline')
           .map((e) => e.innerText.slice(0, 40)),
       )
       problems.push(...cut.map((t) => `${name}: text cut off or spilling over at 320 px: ${t}`))

@@ -5,19 +5,21 @@ export const BILLS = 'test/bills'
 
 /** Every test also fails if the page logs an error, breaks a security rule or calls another site. */
 export const test = base.extend<{ page: Page }>({
-  page: async ({ page, baseURL }, use) => {
+  page: async ({ page, baseURL }, use, info) => {
     const trouble: string[] = []
     page.on('pageerror', (e) => trouble.push(`error: ${e.message}`))
     // The reading engine prints its guess at the picture's sharpness as an error. It isn't one.
     page.on('console', (m) => m.type() === 'error' && !/^Estimating resolution as/.test(m.text()) && trouble.push(`console: ${m.text()}`))
     page.on('request', (r) => {
       const url = new URL(r.url())
-      if (/^https?:$/.test(url.protocol) && url.origin !== new URL(baseURL!).origin && url.port !== '4174') trouble.push(`outside: ${r.url()}`)
+      if (/^https?:$/.test(url.protocol) && url.origin !== new URL(baseURL!).origin && !['4174', '4175'].includes(url.port)) trouble.push(`outside: ${r.url()}`)
     })
     await use(page)
+    // Taking a picture of the page adds a style of the test's own, and Safari's engine reports that.
+    const pictures = info.file.endsWith('looks.spec.ts') ? /^console: Refused to apply a stylesheet/ : null
     // Going offline on purpose, or reloading in the middle of reading a photo, makes the browser say so.
     const expected = /ERR_INTERNET_DISCONNECTED|due to access control checks|Load failed|offline|File could not be read/i
-    expect(trouble.filter((t) => !expected.test(t))).toEqual([])
+    expect(trouble.filter((t) => !expected.test(t) && !pictures?.test(t))).toEqual([])
   },
 })
 export { expect }

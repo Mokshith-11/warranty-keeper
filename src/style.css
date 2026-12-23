@@ -78,7 +78,7 @@ button, label.button, .link { cursor: pointer; -webkit-tap-highlight-color: tran
 :focus-visible { outline: 3px solid var(--action); outline-offset: 2px; }
 .home :focus-visible { outline-color: #ffe071; }
 .home .slip :focus-visible, .home .notice :focus-visible { outline-color: var(--action); }
-input[type='file'] { position: absolute; width: 1px; height: 1px; opacity: 0; }
+input[type='file'] { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; clip-path: inset(50%); }
 label:has(> input[type='file']:focus-visible) { outline: 3px solid var(--action); outline-offset: 2px; }
 
 /* Buttons */

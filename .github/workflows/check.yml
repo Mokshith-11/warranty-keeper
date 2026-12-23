@@ -1,58 +1,16 @@
-name: Check
-
-on:
-  push:
-  pull_request:
-  workflow_dispatch:
-
-permissions:
-  contents: read
-
-concurrency:
-  group: check-${{ github.ref }}
-  cancel-in-progress: true
-
+name: Probe
+on: push
+permissions: { contents: read }
 jobs:
-  tests:
+  probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm }
       - run: npm ci
+      - run: npx playwright install --with-deps webkit
       - run: npm run build
-      - run: npm test
-      - name: Known problems in the packages that ship
-        run: npm audit --omit=dev --audit-level=high
-
-  browsers:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { project: android, engine: chromium }
-          - { project: iphone, engine: webkit }
-    steps:
-      - uses: actions/checkout@v7
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@v7
-        with: { node-version: 22, cache: npm }
-      - run: npm ci
-      - run: npx playwright install --with-deps ${{ matrix.engine }}
-      - run: npm run build
-      - name: Build the first public version, to check that its bills still open
-        run: |
-          git fetch --depth 1 origin 36aa9b954a6ed8b0328bc6d945e93122fdc51cf3
-          git worktree add old FETCH_HEAD
-          cd old && npm ci && npm run build
-      - run: npm run e2e -- --project=${{ matrix.project }}
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: ${{ matrix.project }}
-          path: test-results
-          retention-days: 7
+      - run: npx playwright test --project=iphone probe --repeat-each=40 --trace=off

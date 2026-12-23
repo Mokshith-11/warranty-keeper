@@ -58,10 +58,12 @@ export async function startOffline() {
       changed()
     }
     found(registration.waiting)
-    registration.addEventListener('updatefound', () => {
+    const follow = () => {
       const worker = registration.installing
       worker?.addEventListener('statechange', () => worker.state === 'installed' && found(worker))
-    })
+    }
+    follow()
+    registration.addEventListener('updatefound', follow)
     let checked = Date.now()
     document.addEventListener('visibilitychange', () => {
       if (document.hidden || Date.now() - checked < 3_600_000) return

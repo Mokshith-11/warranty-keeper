@@ -36,6 +36,18 @@ export interface Item {
   billId: string | null
   claims: ClaimRecord[]
   createdAt: number
+  /** When it was last saved here (milliseconds). Items from before version 1.0 have none. */
+  changedAt?: number
+}
+
+/** The moment an item last changed. The newer copy wins when a backup is restored. */
+export const stampOf = (item: Item) => item.changedAt ?? item.createdAt
+
+/** A half-filled "Add a bill" form, kept in case the phone closes the app. */
+export interface Unfinished {
+  draft: ItemDraft
+  priceText: string
+  bill?: BillFile
 }
 
 export type ItemDraft = Omit<Item, 'id' | 'claims' | 'createdAt' | 'billId'>

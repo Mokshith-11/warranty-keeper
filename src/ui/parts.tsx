@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { Store } from '../lib/store'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { install, isApple, isInsideApp, isInstalled } from '../lib/phone'
+import { isTrialCopy } from '../lib/saveFile'
+import { Locked, type Store } from '../lib/store'
 import type { BillFile } from '../lib/types'
 import type { Warranty } from '../lib/warranty'
 
@@ -68,15 +70,83 @@ export function useBlobUrl(blob: Blob | undefined): string | undefined {
   return url
 }
 
-export function useBill(store: Store, id: string | null): BillFile | undefined {
-  const [bill, setBill] = useState<BillFile>()
+export function useBill(store: Store, id: string | null): { bill?: BillFile; lost: boolean } {
+  const [found, setFound] = useState<{ bill?: BillFile; lost: boolean }>({ lost: false })
   useEffect(() => {
     let live = true
-    setBill(undefined)
-    if (id) void store.bill(id).then((b) => live && setBill(b))
+    setFound({ lost: false })
+    if (id)
+      store.bill(id).then(
+        (bill) => live && setFound({ bill, lost: !bill }),
+        (e) => live && setFound({ lost: !(e instanceof Locked) }),
+      )
     return () => void (live = false)
   }, [store, id])
-  return bill
+  return found
+}
+
+/**
+ * A button that opens the camera or the file chooser. Both put the app in the background, so
+ * `onPicking` tells the lock to keep this screen, hidden, instead of closing it.
+ */
+export function FilePick(p: {
+  className: string
+  accept?: string
+  camera?: boolean
+  onPicking: (yes: boolean) => void
+  onFile: (file: File) => void
+  children: ReactNode
+}) {
+  const input = useRef<HTMLInputElement>(null)
+  // React doesn't pass on this event for a file input, so it is heard directly.
+  useEffect(() => {
+    const el = input.current!
+    const cancelled = () => p.onPicking(false)
+    el.addEventListener('cancel', cancelled)
+    return () => el.removeEventListener('cancel', cancelled)
+  })
+  return (
+    <label className={p.className}>
+      {p.children}
+      <input
+        ref={input}
+        type="file"
+        accept={p.accept}
+        capture={p.camera ? 'environment' : undefined}
+        onClick={() => p.onPicking(true)}
+        onChange={(e) => {
+          p.onPicking(false)
+          const file = e.target.files?.[0]
+          e.target.value = '' // so the same file can be chosen again
+          if (file) p.onFile(file)
+        }}
+      />
+    </label>
+  )
+}
+
+/** How to keep the app on this phone, or nothing when it is installed already. */
+export function KeepIt() {
+  const canInstall = useSyncExternalStore(install.watch, install.ready)
+  if (isTrialCopy || isInstalled()) return null
+  if (isInsideApp())
+    return <p>This page is open inside another app, which can wipe it at any time. Open it in Chrome or Safari before you add a bill.</p>
+  if (isApple())
+    return (
+      <p>
+        On iPhone and iPad, add the app to your home screen first: tap <b>Share</b>, then <b>Add to Home Screen</b>, and open it from there. Safari deletes what a
+        page saved after 7 days without a visit, and the home screen app starts with its own empty storage.
+      </p>
+    )
+  if (!canInstall) return null
+  return (
+    <>
+      <p>Install the app to open it from your home screen, even with no network.</p>
+      <button type="button" className="button quiet" onClick={() => void install.ask()}>
+        Install the app
+      </button>
+    </>
+  )
 }
 
 /** The bill as a small picture. A tap opens it full screen, and another tap zooms in. */

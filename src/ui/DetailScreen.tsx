@@ -20,7 +20,7 @@ export function DetailScreen(p: {
 }) {
   const { item } = p
   const [asking, setAsking] = useState(false)
-  const bill = useBill(p.store, item.billId)
+  const { bill, lost } = useBill(p.store, item.billId)
   const w = warrantyOf(item, p.today)
   const needs = claimNeeds(item)
   const missing = needs.filter((n) => !n.ready)
@@ -95,6 +95,12 @@ export function DetailScreen(p: {
           </ul>
         </section>
 
+        {lost && (
+          <section>
+            <h2>Bill</h2>
+            <p className="error">This bill’s picture is damaged and can’t be opened. Restore your last backup to get it back, or add the bill again under Edit details.</p>
+          </section>
+        )}
         {bill && (
           <section>
             <h2>Bill</h2>

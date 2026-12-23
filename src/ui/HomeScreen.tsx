@@ -1,11 +1,12 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useSyncExternalStore } from 'react'
 import { showDay } from '../lib/dates'
-import { drawSampleBill, sampleBills } from '../lib/samples'
+import { offline } from '../lib/offline'
+import { drawSampleBill, SAMPLE_NOTE, sampleBills } from '../lib/samples'
 import { isTrialCopy } from '../lib/saveFile'
 import { newId, type Store } from '../lib/store'
 import type { Day, Item } from '../lib/types'
 import { byUrgency, timeLeft, warrantyOf } from '../lib/warranty'
-import { PunchRow } from './parts'
+import { KeepIt, PunchRow } from './parts'
 
 type Filter = 'all' | 'soon' | 'covered' | 'ended' | 'nobill'
 
@@ -17,7 +18,17 @@ export function HomeScreen(p: {
   onAdd: () => void
   onSecurity: () => void
   onSamples: () => Promise<void>
+  /** Items on the phone that no longer open. */
+  damaged: number
+  /** Items to mention in the backup reminder, or 0 for none. */
+  loose: number
+  onLater: () => void
+  /** A half-filled bill waits from last time. */
+  unfinished: boolean
+  onDiscard: () => void
 }) {
+  const updateReady = useSyncExternalStore(offline.watch, offline.updateReady)
+  const [problem, setProblem] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [search, setSearch] = useState('')
   const [busy, setBusy] = useState(false)
@@ -46,19 +57,27 @@ export function HomeScreen(p: {
 
   const addSamples = async () => {
     setBusy(true)
+    setProblem('')
+    try {
+      await saveSamples()
+    } catch {
+      setProblem('The samples didn’t save. The phone may be out of space.')
+    }
+    await p.onSamples()
+    setBusy(false)
+  }
+  const saveSamples = async () => {
     for (const { bill, item } of sampleBills(p.today)) {
       const billId = newId()
       const { product, shop, boughtOn, price, invoiceNo, serialNo, warrantyMonths, supportEmail } = item as Item
       await p.store.save(
         {
           product, shop, boughtOn, price, invoiceNo, serialNo, warrantyMonths, supportEmail,
-          supportPhone: '', notes: 'Sample item', id: newId(), billId, claims: [], createdAt: Date.now(),
+          supportPhone: '', notes: SAMPLE_NOTE, id: newId(), billId, claims: [], createdAt: Date.now(),
         },
         { id: billId, name: 'sample-bill.jpg', image: await drawSampleBill(bill) },
       )
     }
-    await p.onSamples()
-    setBusy(false)
   }
 
   const covered = p.items.filter(tests.covered).length
@@ -84,6 +103,55 @@ export function HomeScreen(p: {
         <p className="warn">This browser won’t let the app store anything, so items disappear when you close it. Try outside private mode.</p>
       )}
 
+      {updateReady && (
+        <section className="notice">
+          <p>A new version is ready. You’ll enter your passcode again.</p>
+          <button type="button" className="button" onClick={offline.update}>
+            Update
+          </button>
+        </section>
+      )}
+      {p.damaged > 0 && (
+        <section className="notice">
+          <p>
+            <b>{p.damaged === 1 ? 'One item' : `${p.damaged} items`} on this phone can’t be opened.</b> Restore your last backup to bring{' '}
+            {p.damaged === 1 ? 'it' : 'them'} back.
+          </p>
+          <button type="button" className="button" onClick={p.onSecurity}>
+            Restore a backup
+          </button>
+        </section>
+      )}
+      {p.unfinished && (
+        <section className="notice">
+          <p>You were adding a bill when the app closed. It’s still here.</p>
+          <div className="row">
+            <button type="button" className="button quiet" onClick={p.onDiscard}>
+              Discard it
+            </button>
+            <button type="button" className="button" onClick={p.onAdd}>
+              Finish it
+            </button>
+          </div>
+        </section>
+      )}
+      {p.loose > 0 && (
+        <section className="notice">
+          <p>
+            <b>{p.loose === 1 ? 'One item isn’t' : `${p.loose} items aren’t`} in a backup yet.</b> If this phone is lost, {p.loose === 1 ? 'it goes' : 'they go'}{' '}
+            with it.
+          </p>
+          <div className="row">
+            <button type="button" className="button quiet" onClick={p.onLater}>
+              Later
+            </button>
+            <button type="button" className="button" onClick={p.onSecurity}>
+              Back up now
+            </button>
+          </div>
+        </section>
+      )}
+
       {p.items.length === 0 ? (
         <section className="empty slip">
           <h2>Add your first bill</h2>
@@ -95,6 +163,11 @@ export function HomeScreen(p: {
           <button type="button" className="button quiet" onClick={addSamples} disabled={busy}>
             {busy ? 'Adding samples' : 'Show me with 3 sample bills'}
           </button>
+          {problem && <p className="error" role="alert">{problem}</p>}
+          <button type="button" className="link" onClick={p.onSecurity}>
+            Moving from another phone? Restore a backup
+          </button>
+          <KeepIt />
         </section>
       ) : (
         <>

@@ -1,19 +1,20 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { readBill, type BillReading } from '../lib/readBill'
 import { drawSampleBill, sampleBills } from '../lib/samples'
 import { openBillFile, readPhoto } from '../lib/scan'
 import { Locked, newId, type Store } from '../lib/store'
-import { emptyDraft, type BillFile, type Day, type Item, type ItemDraft } from '../lib/types'
+import { emptyDraft, type BillFile, type Day, type Item, type ItemDraft, type Unfinished } from '../lib/types'
 import { showLength } from '../lib/warranty'
-import { BillPicture, TopBar, useBill } from './parts'
+import { BillPicture, FilePick, TopBar, useBill } from './parts'
 
 type Reading =
   | { state: 'idle' }
   | { state: 'reading'; share: number }
   | { state: 'done'; found: number; text: string }
-  | { state: 'failed'; why: string }
+  | { state: 'failed' }
 
 const LENGTHS = [6, 12, 24, 36, 60]
+const ANY_BILL = 'image/*,application/pdf,.pdf'
 type Field = keyof ItemDraft
 
 export function EditScreen(p: {
@@ -24,22 +25,49 @@ export function EditScreen(p: {
   onPicking: (yes: boolean) => void
   onBack: () => void
   onSave: (item: Item, bill?: BillFile) => Promise<void>
+  /** A new bill that was still being filled in when the app last closed. */
+  unfinished?: Unfinished
+  /** Keeps the half-filled form, so it survives the phone closing the app. */
+  onKeep: (form: Unfinished) => void
 }) {
-  const [started, setStarted] = useState(!!p.item)
-  const [draft, setDraft] = useState<ItemDraft>(() => (p.item ? pick(p.item) : emptyDraft))
-  const [priceText, setPriceText] = useState(p.item?.price ? String(p.item.price) : '')
-  const [other, setOther] = useState(() => !!p.item?.warrantyMonths && !LENGTHS.includes(p.item.warrantyMonths))
-  const [newBill, setNewBill] = useState<BillFile>()
+  const from = p.unfinished
+  const [started, setStarted] = useState(!!p.item || !!from)
+  const [draft, setDraft] = useState<ItemDraft>(() => (p.item ? pick(p.item) : (from?.draft ?? emptyDraft)))
+  const [priceText, setPriceText] = useState(p.item?.price ? String(p.item.price) : (from?.priceText ?? ''))
+  const [other, setOther] = useState(() => !!draft.warrantyMonths && !LENGTHS.includes(draft.warrantyMonths))
+  const [newBill, setNewBill] = useState<BillFile | undefined>(from?.bill)
   const [reading, setReading] = useState<Reading>({ state: 'idle' })
   const [fromBill, setFromBill] = useState<Set<Field>>(new Set())
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({})
   const [problem, setProblem] = useState('')
   const [saving, setSaving] = useState(false)
-  const savedBill = useBill(p.store, p.item?.billId ?? null)
+  const { bill: savedBill } = useBill(p.store, p.item?.billId ?? null)
   const bill = newBill ?? savedBill
-  const touched = useRef(new Set<Field>())
+  const touched = useRef(new Set<Field>(from ? (Object.keys(from.draft) as Field[]).filter((k) => from.draft[k]) : []))
   const job = useRef(0)
-  useEffect(() => () => void job.current++, [])
+  useEffect(() => {
+    if (from) p.onUnsaved(true)
+    // The app closed before the picture was read, so read it now.
+    if (from?.bill && !from.draft.product) void read(from.bill, '', ++job.current)
+    return () => void job.current++
+  }, [])
+
+  // The camera often makes a phone close the app behind it. Keep a new bill as it is filled in:
+  // the picture at once, typing after a short pause or as soon as the app leaves the screen.
+  const keep = useRef(() => {})
+  keep.current = () => {
+    if (!p.item && !saving && (newBill || touched.current.size)) p.onKeep({ draft, priceText, bill: newBill })
+  }
+  useEffect(() => keep.current(), [newBill])
+  useEffect(() => {
+    const t = setTimeout(() => keep.current(), 1500)
+    return () => clearTimeout(t)
+  }, [draft, priceText])
+  useEffect(() => {
+    const away = () => void (document.hidden && keep.current())
+    document.addEventListener('visibilitychange', away)
+    return () => document.removeEventListener('visibilitychange', away)
+  }, [])
 
   const change = <K extends Field>(key: K, value: ItemDraft[K]) => {
     touched.current.add(key)
@@ -59,21 +87,24 @@ export function EditScreen(p: {
       setNewBill(opened)
       setStarted(true)
       p.onUnsaved(true)
-      setReading({ state: 'reading', share: 0 })
+      await read(opened, inside, mine)
+    } catch (e) {
+      if (live()) setProblem((e as Error).message)
+    }
+  }
+
+  /** Fills the form from the bill. When it can't be read, the picture stays and the person types. */
+  const read = async (opened: BillFile, inside: string, mine: number) => {
+    const live = () => mine === job.current
+    setReading({ state: 'reading', share: 0 })
+    try {
       let text = inside
       if (text.length < 40) text = await readPhoto(opened.image, (share) => live() && setReading({ state: 'reading', share }))
       if (!live()) return
       const found = fill(readBill(text, p.today))
       setReading({ state: 'done', found, text })
-    } catch (e) {
-      if (!live()) return
-      // The picture opened but couldn't be read: keep it and let the person type.
-      const why = (e as Error).message
-      setNewBill((b) => {
-        if (!b) setProblem(why)
-        return b
-      })
-      setReading({ state: 'failed', why })
+    } catch {
+      if (live()) setReading({ state: 'failed' })
     }
   }
 
@@ -87,24 +118,13 @@ export function EditScreen(p: {
     return keys.length
   }
 
-  // The camera and the file chooser put the app in the background. If it locks meanwhile, this
-  // screen waits behind the lock instead of closing, so the photo isn't lost.
-  const picker = {
-    type: 'file',
-    onClick: () => p.onPicking(true),
-    onCancel: () => p.onPicking(false),
-  } as const
-  const onFile = (e: ChangeEvent<HTMLInputElement>) => {
-    p.onPicking(false)
-    const file = e.target.files?.[0]
-    e.target.value = '' // so the same file can be chosen again
-    if (file) void useFile(file)
-  }
+  const picker = { onPicking: p.onPicking, onFile: (file: File) => void useFile(file) }
 
-  const trySample = async () => {
-    const image = await drawSampleBill(sampleBills(p.today)[0]!.bill)
-    await useFile(new File([image], 'sample-bill.jpg', { type: 'image/jpeg' }))
-  }
+  const trySample = () =>
+    drawSampleBill(sampleBills(p.today)[0]!.bill).then(
+      (image) => useFile(new File([image], 'sample-bill.jpg', { type: 'image/jpeg' })),
+      (e: Error) => setProblem(e.message),
+    )
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -171,14 +191,12 @@ export function EditScreen(p: {
 
   const pickers = (
     <>
-      <label className="button pick">
+      <FilePick className="button pick" accept="image/*" camera {...picker}>
         Take a photo
-        <input {...picker} accept="image/*" capture="environment" onChange={onFile} />
-      </label>
-      <label className="button pick quiet">
+      </FilePick>
+      <FilePick className="button pick quiet" accept={ANY_BILL} {...picker}>
         Choose a photo or PDF
-        <input {...picker} accept="image/*,application/pdf,.pdf" onChange={onFile} />
-      </label>
+      </FilePick>
     </>
   )
 
@@ -278,10 +296,9 @@ export function EditScreen(p: {
           <textarea id="f-notes" rows={3} value={draft.notes} onChange={(e) => change('notes', e.target.value)} />
         </div>
         {bill && (
-          <label className="link swap">
+          <FilePick className="link swap" accept={ANY_BILL} {...picker}>
             Use a different bill
-            <input {...picker} accept="image/*,application/pdf,.pdf" onChange={onFile} />
-          </label>
+          </FilePick>
         )}
         {reading.state === 'done' && reading.text && (
           <details>

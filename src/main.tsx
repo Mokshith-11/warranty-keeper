@@ -3,8 +3,11 @@ import './style.css'
 import { Component, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
-import { openVault } from './lib/store'
+import { startOffline } from './lib/offline'
 import { isTrialCopy } from './lib/saveFile'
+import { memoryShelf, openVault, Vault } from './lib/store'
+import './lib/phone'
+import { CantOpen } from './ui/Gate'
 
 /** If a screen breaks, say what to do instead of showing a blank page. */
 class Safety extends Component<{ children: ReactNode }, { broken: boolean }> {
@@ -33,21 +36,19 @@ try {
   /* storage is off, so there is nothing to remove */
 }
 
-const vault = await openVault()
-createRoot(document.getElementById('root')!).render(
-  <Safety>
-    <App vault={vault} />
-  </Safety>,
-)
-
-// Offline copy. It needs https or localhost, and the trial copy inside Claude can't have one.
-if (import.meta.env.PROD && !isTrialCopy && 'serviceWorker' in navigator) {
-  navigator.serviceWorker
-    .register('./sw.js')
-    .then(async () => {
-      const ready = await navigator.serviceWorker.ready
-      const keep: string[] = await (await fetch('./files.json')).json()
-      ready.active?.postMessage({ keep: keep.map((f) => new URL(f, document.baseURI).href) })
-    })
-    .catch(() => {})
+const root = createRoot(document.getElementById('root')!)
+try {
+  // Only the trial copy may run without real storage. Its host page can refuse it.
+  const vault = await openVault().catch((e) => {
+    if (!isTrialCopy) throw e
+    return new Vault(memoryShelf())
+  })
+  root.render(
+    <Safety>
+      <App vault={vault} />
+    </Safety>,
+  )
+} catch {
+  root.render(<CantOpen />)
 }
+void startOffline()

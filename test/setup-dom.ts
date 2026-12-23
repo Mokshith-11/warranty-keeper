@@ -5,7 +5,7 @@ import { createCanvas, loadImage, type Canvas } from '@napi-rs/canvas'
 import { Blob as NodeBlob, File as NodeFile } from 'node:buffer'
 
 // One kind of Blob everywhere, as in a real browser, so the test database can copy it.
-Object.assign(globalThis, { Blob: NodeBlob, File: NodeFile })
+Object.assign(globalThis, { Blob: NodeBlob, File: NodeFile, __APP_VERSION__: 'test' })
 
 type AnyCanvas = Canvas & { toBlob?: unknown }
 const real = document.createElement.bind(document)

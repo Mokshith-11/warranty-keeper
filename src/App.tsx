@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { today } from './lib/dates'
-import type { Vault } from './lib/store'
-import type { BillFile, Item } from './lib/types'
+import { LATER_MS, needsBackup } from './lib/nudge'
+import { Locked, type Vault } from './lib/store'
+import type { BillFile, Item, Unfinished } from './lib/types'
 import { ClaimScreen } from './ui/ClaimScreen'
 import { DetailScreen } from './ui/DetailScreen'
 import { EditScreen } from './ui/EditScreen'
-import { Gate, type Guard } from './ui/Gate'
+import { CantOpen, Gate, type Guard } from './ui/Gate'
 import { HomeScreen } from './ui/HomeScreen'
 import { Confirm } from './ui/parts'
 import { SecurityScreen } from './ui/SecurityScreen'
@@ -34,10 +35,37 @@ function Screens({ store, guard, onLock }: { store: Vault; guard: Guard; onLock:
   const [asking, setAsking] = useState(false)
   const now = useToday()
 
-  const reload = useCallback(async () => setItems(await store.items()), [store])
-  useEffect(() => void reload(), [reload])
+  const [failed, setFailed] = useState(false)
+  const [backup, setBackup] = useState({ at: 0, quietUntil: 0 })
+  const [unfinished, setUnfinished] = useState<Unfinished>()
+
+  const reload = useCallback(async () => {
+    try {
+      const all = await store.items()
+      setBackup({ at: Number(await store.setting('backupAt')), quietUntil: Number(await store.setting('backupLater')) })
+      setItems(all)
+    } catch (e) {
+      if (!(e instanceof Locked)) setFailed(true)
+    }
+  }, [store])
+  useEffect(() => {
+    void reload()
+    store.unfinished().then(setUnfinished, () => {})
+    // Another open window of the app changed something.
+    return store.listen((what) => void (what === 'changed' && store.open && reload()))
+  }, [reload, store])
+
+  // One at a time, so clearing the form can't be overtaken by a slower write of it.
+  const keeping = useRef(Promise.resolve())
+  const keepForm = (form: Unfinished | null) => {
+    keeping.current = keeping.current.then(() => store.setUnfinished(form)).catch(() => {})
+    if (!form) setUnfinished(undefined)
+  }
   // The lock screen closed these screens, so nothing on them is waiting any more.
   useEffect(() => () => void (guard.unsaved = guard.picking = false), [guard])
+
+  // After the lock screen the app starts at home, so the step it was locked on is home as well.
+  useEffect(() => history.replaceState(HOME, ''), [])
 
   // The phone's Back button moves between screens instead of closing the app.
   useEffect(() => {
@@ -80,13 +108,15 @@ function Screens({ store, guard, onLock }: { store: Vault; guard: Guard; onLock:
   const back = () => history.back()
 
   const save = async (item: Item, bill?: BillFile) => {
-    await store.save(item, bill)
+    await store.save({ ...item, changedAt: Date.now() }, bill)
     await reload()
     // Asks the browser not to clear this app's data when the phone runs low on space.
     void navigator.storage?.persist?.().catch(() => false)
   }
 
+  if (failed) return <CantOpen />
   if (!items) return <main className="sheet" aria-busy="true" />
+  const loose = store.lasting && backup.quietUntil < Date.now() ? needsBackup(items, backup.at, Date.now()) : 0
   const item = 'id' in screen ? items.find((i) => i.id === screen.id) : undefined
   const markUnsaved = (yes: boolean) => void (guard.unsaved = yes)
   const markPicking = (yes: boolean) => void (guard.picking = yes)
@@ -102,8 +132,11 @@ function Screens({ store, guard, onLock }: { store: Vault; guard: Guard; onLock:
         onUnsaved={markUnsaved}
         onPicking={markPicking}
         onBack={back}
+        unfinished={item ? undefined : unfinished}
+        onKeep={keepForm}
         onSave={async (next, bill) => {
           await save(next, bill)
+          if (!item) keepForm(null)
           setNote(item ? 'Changes saved' : 'Bill saved')
           if (item) {
             guard.unsaved = false
@@ -123,7 +156,11 @@ function Screens({ store, guard, onLock }: { store: Vault; guard: Guard; onLock:
         onClaim={() => open({ name: 'claim', id: item.id })}
         onNote={setNote}
         onDelete={async () => {
-          await store.remove(item)
+          try {
+            await store.remove(item)
+          } catch {
+            return setNote('This didn’t delete. Try again.')
+          }
           await reload()
           setNote('Deleted')
           back()
@@ -139,7 +176,11 @@ function Screens({ store, guard, onLock }: { store: Vault; guard: Guard; onLock:
         onBack={back}
         onNote={setNote}
         onSent={async (claim) => {
-          await save({ ...item, claims: [claim, ...item.claims] })
+          try {
+            await save({ ...item, claims: [claim, ...item.claims] })
+          } catch {
+            return setNote('This didn’t save. The phone may be out of space.')
+          }
           setNote('Marked as sent')
           back()
         }}
@@ -149,13 +190,14 @@ function Screens({ store, guard, onLock }: { store: Vault; guard: Guard; onLock:
     view = (
       <SecurityScreen
         vault={store}
-        count={items.length}
+        items={items}
         today={now}
         onBack={back}
         onLock={onLock}
         onNote={setNote}
         onPicking={markPicking}
         onRestored={reload}
+        onBackedUp={() => void reload()}
       />
     )
   } else {
@@ -168,6 +210,11 @@ function Screens({ store, guard, onLock }: { store: Vault; guard: Guard; onLock:
         onAdd={() => open({ name: 'add' })}
         onSecurity={() => open({ name: 'security' })}
         onSamples={reload}
+        damaged={store.damaged}
+        loose={loose}
+        onLater={() => void store.setSetting('backupLater', String(Date.now() + LATER_MS)).then(reload, () => {})}
+        unfinished={!!unfinished}
+        onDiscard={() => keepForm(null)}
       />
     )
   }
@@ -187,6 +234,7 @@ function Screens({ store, guard, onLock }: { store: Vault; guard: Guard; onLock:
           onYes={() => {
             setAsking(false)
             guard.unsaved = false
+            if (screen.name === 'add') keepForm(null)
             back()
           }}
           onNo={() => setAsking(false)}

@@ -18,8 +18,8 @@ export function ClaimScreen(p: {
   const [problem, setProblem] = useState('')
   const [yourName, setYourName] = useState('')
   const [edited, setEdited] = useState<string | null>(null)
-  const bill = useBill(p.store, item.billId)
-  useEffect(() => void p.store.setting('yourName').then((saved) => setYourName((typed) => typed || saved)), [p.store])
+  const { bill } = useBill(p.store, item.billId)
+  useEffect(() => void p.store.setting('yourName').then((saved) => setYourName((typed) => typed || saved)).catch(() => {}), [p.store])
 
   const draft = useMemo(() => draftClaim(item, { kind, problem, yourName }, p.today), [item, kind, problem, yourName, p.today])
   const message = { subject: draft.subject, body: edited ?? draft.body }

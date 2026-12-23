@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../src/App'
 import { openVault, type Vault } from '../src/lib/store'
 import { today } from '../src/lib/dates'
+import { emptyDraft } from '../src/lib/types'
 
 // The app's own reading engine and English data, run in Node instead of a browser worker.
 vi.mock('tesseract.js', async () => {
@@ -297,20 +298,72 @@ describe('the lock', () => {
     await press('Security')
     saved = undefined
     await user.type(screen.getByLabelText('Your passcode'), 'not my passcode')
-    await press('Save a backup')
+    await press('Make a backup')
     await screen.findByText('That passcode isn’t right.')
     expect(saved).toBeUndefined()
     await user.clear(screen.getByLabelText('Your passcode'))
     await user.type(screen.getByLabelText('Your passcode'), PASS)
-    await press('Save a backup')
-    await screen.findByText('Encrypted backup saved to your files')
+    await press('Make a backup')
+    await screen.findByText(/backup is ready, with 3 items/, {}, { timeout: 5000 })
+    await press('Save to this phone')
+    await screen.findByText('Encrypted backup saved to your downloads')
     const words = await saved!.text()
     expect(words).not.toContain('Boltline')
     for (const i of await store.items()) await store.remove(i)
-    await user.upload(screen.getByLabelText('Choose the backup file'), new File([words], 'b.json', { type: 'application/json' }))
+    await user.upload(screen.getByLabelText('Choose the backup file'), new File([words], 'b.txt', { type: 'text/plain' }))
     await user.type(screen.getByLabelText('Passcode of that backup'), PASS)
     await press('Restore')
     await screen.findByText('3 items restored')
     expect(await store.items()).toHaveLength(3)
+  })
+
+  it('brings back a half-filled bill after the phone closed the app', async () => {
+    await press('Add a bill')
+    await press(/I don’t have the bill/)
+    await user.type(box(/What did you buy/), 'Half typed kettle')
+    await user.type(box(/Price paid/), '1499')
+    await waitFor(async () => expect((await store.unfinished())?.priceText).toBe('1499'), { timeout: 4000 })
+    cleanup()
+    history.replaceState(null, '')
+    store = await openVault(`flow-${n - 1}`)
+    render(<App vault={store} />)
+    await screen.findByLabelText('Passcode')
+    await unlock()
+    await screen.findByText(/You were adding a bill when the app closed/)
+    await press('Finish it')
+    expect(box(/What did you buy/).value).toBe('Half typed kettle')
+    expect(box(/Price paid/).value).toBe('1499')
+    await press('Save')
+    await screen.findByRole('heading', { name: 'Half typed kettle' })
+    await waitFor(async () => expect(await store.unfinished()).toBeUndefined())
+  })
+
+  it('shows a new recovery code when the first one was never kept', async () => {
+    cleanup()
+    const name = `flow-${n++}`
+    await (await openVault(name)).create(PASS)
+    render(<App vault={await openVault(name)} />)
+    await screen.findByLabelText('Passcode')
+    await unlock()
+    await screen.findByRole('heading', { name: 'Keep this recovery code' })
+    expect(document.querySelector('.code')!.textContent).toMatch(/^[0-9A-Z-]{31}$/)
+  })
+
+  it('reminds about a backup only when enough would be lost', async () => {
+    for (const id of ['x1', 'x2', 'x3']) {
+      expect(screen.queryByText(/in a backup yet/)).toBeNull()
+      await act(() => store.save({ ...emptyDraft, id, product: id, billId: null, claims: [], createdAt: Date.now() }))
+      await press('Security')
+      await press('Back')
+      await screen.findByRole('button', { name: 'Security' })
+      await press('Security')
+      await press('Lock now')
+      await screen.findByLabelText('Passcode')
+      await unlock()
+      await screen.findByRole('button', { name: 'Security' })
+    }
+    await screen.findByText('3 items aren’t in a backup yet.')
+    await press('Later')
+    await waitFor(() => expect(screen.queryByText(/in a backup yet/)).toBeNull())
   })
 })

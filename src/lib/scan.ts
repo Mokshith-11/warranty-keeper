@@ -1,3 +1,4 @@
+import { isTrialCopy } from './saveFile'
 import type { BillFile } from './types'
 import { newId } from './store'
 
@@ -43,7 +44,9 @@ async function openPdf(file: File): Promise<Opened> {
   const [pdfjs, worker] = await Promise.all([
     import('pdfjs-dist/legacy/build/pdf.mjs'),
     import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'),
-  ])
+  ]).catch(() => {
+    throw new Error('The PDF reader isn’t on this phone yet. Go online once and try again, or add a photo instead.')
+  })
   pdfjs.GlobalWorkerOptions.workerSrc = new URL(worker.default, document.baseURI).href
   const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) })
   try {
@@ -118,6 +121,7 @@ export async function readPhoto(image: Blob, onProgress: (share: number) => void
     corePath: at('core-simd-lstm.wasm.js'),
     langPath: at('').replace(/\/$/, ''),
     gzip: false,
+    workerBlobURL: isTrialCopy, // the hosted app's rules allow workers only from its own files
     cacheMethod: 'none', // the service worker already keeps these files
     logger: (m) => {
       if (m.status === 'recognizing text') onProgress(0.2 + m.progress * 0.8)

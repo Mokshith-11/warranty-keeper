@@ -28,6 +28,13 @@ export async function keyFromSecret(secret: string, salt: Uint8Array, rounds = R
   )
 }
 
+/**
+ * Phone keyboards slip in a space at the end, or two between words. New passcodes are kept without
+ * those, and opening tries what was typed first, then the tidy form.
+ */
+export const tidyPasscode = (typed: string) => typed.trim().replace(/\s+/g, ' ')
+export const passcodeForms = (typed: string) => [...new Set([typed, tidyPasscode(typed)])]
+
 /** The key can be used but never read back out, even by the app's own code. */
 export const importDataKey = (raw: Uint8Array) =>
   crypto.subtle.importKey('raw', raw as BufferSource, 'AES-GCM', false, ['encrypt', 'decrypt'])
@@ -124,7 +131,8 @@ export const cleanRecoveryCode = (typed: string) =>
 const COMMON = /pass(word|code)|qwerty|warranty|letmein|welcome|iloveyou|abcdef|012345|123456|987654/i
 
 /** Says what is wrong with a new passcode, or null when it is good enough. */
-export function passcodeProblem(passcode: string): string | null {
+export function passcodeProblem(typed: string): string | null {
+  const passcode = tidyPasscode(typed)
   if (passcode.length < 10) return 'Use at least 10 characters. Three random words work well.'
   if (/^\d+$/.test(passcode)) return 'Numbers alone are quick to guess. Add some letters.'
   if (new Set(passcode.toLowerCase()).size < 5) return 'This repeats too much. Mix in more letters.'

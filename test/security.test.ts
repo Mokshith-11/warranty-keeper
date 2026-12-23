@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto'
 import { openDB } from 'idb'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { makeBackup, restoreBackup } from '../src/lib/backup'
-import { newRecoveryCode, passcodeProblem } from '../src/lib/crypto'
+import { keyFromSecret, newRecoveryCode, passcodeProblem, randomBytes, ROUNDS, seal, toBase64, toBytes } from '../src/lib/crypto'
 import { Locked, memoryShelf, openVault, TooManyTries, Vault, WrongSecret } from '../src/lib/store'
 import { emptyDraft, type BillFile, type Item } from '../src/lib/types'
 
@@ -160,42 +160,75 @@ describe('passcode and recovery code', () => {
 })
 
 describe('backup file', () => {
+  const file = (text: string) => new Blob([text])
   const two = async () => {
     const a = new Vault(memoryShelf())
     await a.create(PASS)
     await a.save(item(), bill())
     const b = new Vault(memoryShelf())
     await b.create('copper river stone')
-    return { a, b, text: await makeBackup(a, PASS) }
+    const backup = await makeBackup(a, PASS)
+    return { a, b, backup, text: await backup.file.text() }
   }
   it('shows nothing, and opens on another phone with its own passcode', async () => {
-    const { b, text } = await two()
+    const { b, backup, text } = await two()
+    expect(backup).toMatchObject({ items: 1, lostBills: 0 })
     expect(text).not.toContain('SECRET')
-    expect(Buffer.from(JSON.parse(text).data, 'base64').toString('latin1')).not.toContain('SECRET')
-    await expect(restoreBackup(b, text, 'copper river stone')).rejects.toThrow('doesn’t open this backup')
+    const lines = text.trim().split('\n')
+    expect(lines).toHaveLength(3)
+    for (const l of lines.slice(1)) expect(Buffer.from(l.split('.')[1]!, 'base64').toString('latin1')).not.toContain('SECRET')
+    await expect(restoreBackup(b, file(text), 'copper river stone')).rejects.toThrow('doesn’t open this backup')
     expect(await b.items()).toEqual([])
-    expect(await restoreBackup(b, text, PASS)).toBe(1)
+    expect(await restoreBackup(b, file(text), PASS)).toEqual({ added: 1, kept: 0, lostBills: 0 })
     expect(await b.items()).toEqual([item()])
     expect(await (await b.bill('b1'))!.image.text()).toBe('SECRETPICTURE')
   })
   it('refuses wrong, changed and hostile files, and changes nothing', async () => {
     const { b, text } = await two()
-    const file = JSON.parse(text)
-    const flipped = { ...file, data: (file.data[0] === 'A' ? 'B' : 'A') + file.data.slice(1) }
-    await expect(restoreBackup(b, 'hello', PASS)).rejects.toThrow('isn’t a Warranty keeper backup')
-    await expect(restoreBackup(b, '{"app":"other"}', PASS)).rejects.toThrow('isn’t')
-    await expect(restoreBackup(b, JSON.stringify(flipped), PASS)).rejects.toThrow('doesn’t open')
-    await expect(restoreBackup(b, JSON.stringify({ ...file, rounds: 9e12 }), PASS)).rejects.toThrow('damaged')
-    await expect(restoreBackup(b, JSON.stringify({ ...file, rounds: 1 }), PASS)).rejects.toThrow('damaged')
-    await expect(restoreBackup(b, JSON.stringify({ ...file, version: 9 }), PASS)).rejects.toThrow('newer version')
+    const [first, list, picture] = text.trim().split('\n') as [string, string, string]
+    const head = (over: object) => [JSON.stringify({ ...JSON.parse(first), ...over }), list, picture, ''].join('\n')
+    const flip = (l: string) => l.replace(/\.(.)/, (_, c) => `.${c === 'A' ? 'B' : 'A'}`)
+    const no = (t: string, why: string) => expect(restoreBackup(b, file(t), PASS)).rejects.toThrow(why)
+    await no('hello', 'isn’t a Warranty keeper backup')
+    await no('', 'isn’t')
+    await no('{"app":"other"}', 'isn’t')
+    await no('{"app":"warranty-keeper","version":9}', 'newer version')
+    await no([first, flip(list), picture].join('\n'), 'doesn’t open')
+    await no([first, picture, list].join('\n'), 'doesn’t open')
+    await no(`${first}\n`, 'damaged')
+    await no(head({ rounds: 9e12 }), 'damaged')
+    await no(head({ rounds: 1 }), 'damaged')
+    await no(head({ parts: 9e12 }), 'damaged')
+    await no(head({ parts: 2.5 }), 'damaged')
     const page = { app: 'warranty-keeper', version: 1, items: [item()], bills: [{ id: 'b1', name: 'x', image: { type: 'text/html', base64: 'PGI+' } }] }
-    await expect(restoreBackup(b, JSON.stringify(page), PASS)).rejects.toThrow('damaged')
+    await no(JSON.stringify(page), 'damaged')
     expect(await b.items()).toEqual([])
   })
-  it('still opens a backup from the first version', async () => {
+  it('gives back what a cut-short or partly damaged file still holds', async () => {
+    const { a, b } = await two()
+    await a.save(item({ id: 'a2', billId: 'b2' }), bill('b2', 'OTHER'))
+    const lines = (await (await makeBackup(a, PASS)).file.text()).split('\n')
+    expect(await restoreBackup(b, file(lines.slice(0, 3).join('\n')), PASS)).toEqual({ added: 2, kept: 0, lostBills: 1 })
+    const got = await b.items()
+    expect(got).toHaveLength(2)
+    expect(got.filter((i) => i.billId)).toHaveLength(1)
+  })
+  it('survives a mail app changing its line endings', async () => {
+    const { b, text } = await two()
+    expect(await restoreBackup(b, file(text.replaceAll('\n', '\r\n')), PASS)).toMatchObject({ added: 1, lostBills: 0 })
+  })
+  it('still opens backups from the first two versions', async () => {
     const { b } = await two()
     const old = { app: 'warranty-keeper', version: 1, items: [item()], bills: [{ id: 'b1', name: 'x.jpg', image: { type: 'image/jpeg', base64: btoa('SECRETPICTURE') } }] }
-    expect(await restoreBackup(b, JSON.stringify(old), '')).toBe(1)
+    expect(await restoreBackup(b, file(JSON.stringify(old)), '')).toMatchObject({ added: 1 })
     expect(await (await b.bill('b1'))!.image.text()).toBe('SECRETPICTURE')
+
+    // Version 0.1 wrote this shape: everything in one sealed block.
+    const salt = randomBytes(16)
+    const { iv, data } = await seal(await keyFromSecret(PASS, salt), await toBytes({ items: [item({ id: 'a7', billId: 'b7' })], bills: [bill('b7')] }), 'warranty-keeper backup 2')
+    const second = { app: 'warranty-keeper', version: 2, rounds: ROUNDS, salt: toBase64(salt), iv: toBase64(iv), data: toBase64(data) }
+    await expect(restoreBackup(b, file(JSON.stringify(second)), 'copper river stone')).rejects.toThrow('doesn’t open')
+    expect(await restoreBackup(b, file(JSON.stringify(second)), PASS)).toMatchObject({ added: 1, lostBills: 0 })
+    expect(await (await b.bill('b7'))!.image.text()).toBe('SECRETPICTURE')
   })
 })

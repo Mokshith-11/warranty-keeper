@@ -49,6 +49,9 @@ export function sampleBills(today: Day): { bill: SampleBill; item: Partial<Item>
   ]
 }
 
+/** Marks an item as a sample, so the app never asks to back it up. */
+export const SAMPLE_NOTE = 'Sample item'
+
 export function drawSampleBill(b: SampleBill): Promise<Blob> {
   const c = document.createElement('canvas')
   c.width = 1000

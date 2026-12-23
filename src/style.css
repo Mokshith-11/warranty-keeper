@@ -1,23 +1,66 @@
 /* Colours of a cash-memo book: carbon indigo, and the white, yellow and pink copies. */
 :root {
-  color-scheme: light dark;
-  --field: light-dark(#2b2f7f, #14163c);
+  color-scheme: light;
+  --field: #2b2f7f;
   --on-field: #fff;
-  --on-field-soft: light-dark(#c9cbf0, #a9acd8);
-  --sheet: light-dark(#fff, #14163c);
-  --ink: light-dark(#1b1d4d, #ecedfb);
-  --soft: light-dark(#5a5c86, #a9acd8);
-  --line: light-dark(#cfd0e4, #3b3e78);
-  --action: light-dark(#2b2f7f, #ffe071);
-  --on-action: light-dark(#fff, #1b1d4d);
-  --white-copy: light-dark(#fff, #262a63);
-  --yellow-copy: light-dark(#ffe071, #6b5600);
-  --pink-copy: light-dark(#f9bfcc, #6b2a3c);
-  --red: light-dark(#b3123b, #ff9db2);
+  --on-field-soft: #c9cbf0;
+  --sheet: #fff;
+  --ink: #1b1d4d;
+  --soft: #5a5c86;
+  --line: #cfd0e4;
+  --action: #2b2f7f;
+  --on-action: #fff;
+  --white-copy: #fff;
+  --yellow-copy: #ffe071;
+  --pink-copy: #f9bfcc;
+  --red: #b3123b;
   --add: #ffe071;
+  --on-danger: #fff;
+  --box: #fff;
+  --note: #1b1d4d;
+  --on-note: #fff;
 }
-:root[data-theme='light'] { color-scheme: light; }
-:root[data-theme='dark'] { color-scheme: dark; }
+/* The dark colours stand twice: once for the phone's own setting, once for a page that sets data-theme. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --field: #14163c;
+    --on-field-soft: #a9acd8;
+    --sheet: #14163c;
+    --ink: #ecedfb;
+    --soft: #a9acd8;
+    --line: #3b3e78;
+    --action: #ffe071;
+    --on-action: #1b1d4d;
+    --white-copy: #262a63;
+    --yellow-copy: #6b5600;
+    --pink-copy: #6b2a3c;
+    --red: #ff9db2;
+    --on-danger: #1b1d4d;
+    --box: #1c1f50;
+    --note: #ecedfb;
+    --on-note: #1b1d4d;
+  }
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --field: #14163c;
+  --on-field-soft: #a9acd8;
+  --sheet: #14163c;
+  --ink: #ecedfb;
+  --soft: #a9acd8;
+  --line: #3b3e78;
+  --action: #ffe071;
+  --on-action: #1b1d4d;
+  --white-copy: #262a63;
+  --yellow-copy: #6b5600;
+  --pink-copy: #6b2a3c;
+  --red: #ff9db2;
+  --on-danger: #1b1d4d;
+  --box: #1c1f50;
+  --note: #ecedfb;
+  --on-note: #1b1d4d;
+}
 
 * { box-sizing: border-box; min-width: 0; }
 body {
@@ -34,6 +77,7 @@ button, input, textarea { font: inherit; color: inherit; }
 button, label.button, .link { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 :focus-visible { outline: 3px solid var(--action); outline-offset: 2px; }
 .home :focus-visible { outline-color: #ffe071; }
+.home .slip :focus-visible, .home .notice :focus-visible { outline-color: var(--action); }
 input[type='file'] { position: absolute; width: 1px; height: 1px; opacity: 0; }
 label:has(> input[type='file']:focus-visible) { outline: 3px solid var(--action); outline-offset: 2px; }
 
@@ -56,7 +100,7 @@ label:has(> input[type='file']:focus-visible) { outline: 3px solid var(--action)
 }
 .button:disabled { opacity: 0.55; cursor: default; }
 .button.quiet { background: transparent; color: var(--action); }
-.button.danger { background: var(--red); border-color: var(--red); color: light-dark(#fff, #1b1d4d); }
+.button.danger { background: var(--red); border-color: var(--red); color: var(--on-danger); }
 .button.on-field { min-height: 44px; border-color: var(--on-field-soft); background: transparent; color: var(--on-field); }
 .link {
   position: relative;
@@ -84,11 +128,16 @@ label:has(> input[type='file']:focus-visible) { outline: 3px solid var(--action)
 .dock .button { width: 100%; }
 
 /* Home */
-.home { display: flex; flex-direction: column; min-height: 100dvh; max-width: 640px; margin: 0 auto; padding: 0 16px; }
+.home { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; max-width: 640px; margin: 0 auto; padding: 0 16px; }
 .home-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 28px 0 20px; color: var(--on-field); }
 .home-head h1 { font-size: 36px; font-weight: 750; font-stretch: 80%; line-height: 1; }
 .home-head p { margin-top: 6px; color: var(--on-field-soft); }
 .warn { margin-bottom: 14px; padding: 12px 14px; border-radius: 4px; background: var(--yellow-copy); }
+.notice { display: grid; gap: 12px; margin-bottom: 14px; padding: 14px; border-radius: 4px; background: var(--yellow-copy); }
+.ready { display: grid; gap: 12px; padding-bottom: 16px; }
+.opening { padding: 40px 20px; color: var(--on-field); text-align: center; }
+.opening p + p { opacity: 0; animation: late 0s 6s forwards; }
+@keyframes late { to { opacity: 1; } }
 .finder { display: grid; gap: 12px; padding-bottom: 14px; }
 .finder input { min-height: 48px; padding: 0 14px; border: 0; border-radius: 6px; background: var(--white-copy); }
 .finder input::placeholder { color: var(--soft); opacity: 1; }
@@ -125,7 +174,7 @@ label:has(> input[type='file']:focus-visible) { outline: 3px solid var(--action)
 
 .punches { display: flex; justify-content: space-between; }
 .punches i { width: 8px; height: 8px; border-radius: 50%; background: var(--ink); }
-.punches i[data-used='true'] { background: none; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 45%, transparent); }
+.punches i[data-used='true'] { background: none; box-shadow: inset 0 0 0 1.5px var(--ink); opacity: 0.45; }
 
 /* Lock screens */
 .gate { justify-content: center; padding-block: 24px; }
@@ -142,9 +191,10 @@ form { display: grid; gap: 16px; }
 .body section > p { margin-bottom: 12px; }
 .body section > form + p { margin: 12px 0 0; }
 .body details form { padding-bottom: 16px; }
+.body details > p { margin-bottom: 12px; }
 
 /* Sheets: every other screen */
-.sheet { min-height: 100dvh; max-width: 640px; margin: 0 auto; background: var(--sheet); }
+.sheet { min-height: 100vh; min-height: 100dvh; max-width: 640px; margin: 0 auto; background: var(--sheet); }
 .topbar { display: flex; align-items: center; gap: 4px; padding: 10px 16px 10px 4px; background: var(--field); color: var(--on-field); }
 .topbar h1 { padding: 8px 0; font-size: 24px; font-weight: 700; font-stretch: 85%; line-height: 1.15; overflow-wrap: anywhere; }
 .back { flex: none; display: grid; place-items: center; width: 48px; height: 48px; border: 0; background: none; color: inherit; }
@@ -174,7 +224,7 @@ svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width:
   padding: 10px 12px;
   border: 1.5px solid var(--soft);
   border-radius: 4px;
-  background: light-dark(#fff, #1c1f50);
+  background: var(--box);
 }
 .field textarea { display: block; line-height: 1.45; resize: vertical; }
 .field ::placeholder { color: var(--soft); opacity: 1; }
@@ -231,8 +281,8 @@ dialog p { margin: 8px 0 20px; }
   margin: 0 auto;
   padding: 12px 16px;
   border-radius: 6px;
-  background: light-dark(#1b1d4d, #ecedfb);
-  color: light-dark(#fff, #1b1d4d);
+  background: var(--note);
+  color: var(--on-note);
   font-weight: 550;
   text-align: center;
   visibility: hidden;

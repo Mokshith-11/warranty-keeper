@@ -2,5 +2,9 @@ node_modules/
 dist/
 public/ocr/
 public/icon-*.png
+public/licenses.txt
+test-results/
+playwright-report/
 *.local
 .env*
+dist-next/

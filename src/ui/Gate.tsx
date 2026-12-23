@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { canEncrypt, passcodeProblem } from '../lib/crypto'
-import type { Vault } from '../lib/store'
-import { Confirm } from './parts'
+import { canEncrypt, passcodeProblem, tidyPasscode } from '../lib/crypto'
+import { offline } from '../lib/offline'
+import { AlreadyThere, type Vault } from '../lib/store'
+import { Confirm, KeepIt } from './parts'
 
 /** Locks after this long without a touch, or this long in the background. */
 export const IDLE_MS = 5 * 60_000
@@ -13,7 +14,7 @@ export interface Guard {
   picking: boolean
 }
 
-type Stage = 'loading' | 'insecure' | 'new' | 'code' | 'locked' | 'recover' | 'open'
+type Stage = 'loading' | 'failed' | 'insecure' | 'new' | 'code' | 'locked' | 'recover' | 'open'
 
 export function Gate({ vault, guard, children }: { vault: Vault; guard: Guard; children: (lock: () => void) => ReactNode }) {
   const [stage, setStage] = useState<Stage>('loading')
@@ -23,7 +24,10 @@ export function Gate({ vault, guard, children }: { vault: Vault; guard: Guard; c
 
   useEffect(() => {
     if (!canEncrypt()) return setStage('insecure')
-    void vault.exists().then((yes) => setStage(yes ? 'locked' : 'new'))
+    vault.exists().then(
+      (yes) => setStage(yes ? 'locked' : 'new'),
+      () => setStage('failed'),
+    )
   }, [vault])
 
   const lock = useCallback(() => {
@@ -32,6 +36,22 @@ export function Gate({ vault, guard, children }: { vault: Vault; guard: Guard; c
     setHeld(guard.unsaved || guard.picking)
     setStage('locked')
   }, [vault, guard])
+
+  // Another window erased everything, so this one starts over too.
+  useEffect(
+    () =>
+      vault.listen((what) => {
+        if (what !== 'erased') return
+        vault.lock()
+        guard.unsaved = guard.picking = false
+        setHeld(false)
+        setStage('new')
+      }),
+    [vault, guard],
+  )
+  useEffect(() => {
+    if (stage === 'open') offline.keepReader()
+  }, [stage])
 
   useEffect(() => {
     if (stage !== 'open') return
@@ -61,6 +81,13 @@ export function Gate({ vault, guard, children }: { vault: Vault; guard: Guard; c
   }, [stage, lock])
 
   const enter = () => setStage('open')
+  /** After unlocking. A code that was never kept is replaced, and the new one is shown first. */
+  const enterOrShow = (newCode?: string) => {
+    setHeld(false)
+    if (!newCode) return enter()
+    setCode(newCode)
+    setStage('code')
+  }
   const eraseAll = async () => {
     await vault.erase()
     guard.unsaved = guard.picking = false
@@ -80,20 +107,39 @@ export function Gate({ vault, guard, children }: { vault: Vault; guard: Guard; c
           <p>The browser only allows encryption on a secure address, so the app won’t save bills here. Use its https address, or localhost on your laptop.</p>
         </Card>
       )}
+      {stage === 'failed' && <CantOpen />}
       {stage === 'new' && (
         <NewPasscode
           title="Protect your bills"
           text="Choose a passcode. It encrypts every bill on this phone. Only this passcode, or the recovery code you get next, opens them."
           button="Set passcode"
+          extra={<KeepIt />}
           onSet={async (passcode) => {
-            setCode(await vault.create(passcode))
-            setStage('code')
+            try {
+              setCode(await vault.create(passcode))
+              setStage('code')
+            } catch (e) {
+              if (!(e instanceof AlreadyThere)) throw e
+              setStage('locked') // another window set the passcode first
+            }
           }}
         />
       )}
-      {stage === 'code' && <RecoveryCode code={code} onDone={() => (setCode(''), enter())} />}
+      {stage === 'code' && (
+        <Card title="Keep this recovery code">
+          <RecoveryCode
+            code={code}
+            button="Open my bills"
+            onDone={() => {
+              setCode('')
+              void vault.setSetting('codeKept', 'yes').catch(() => {})
+              enter()
+            }}
+          />
+        </Card>
+      )}
       {stage === 'locked' && (
-        <Unlock onUnlock={async (p) => (await vault.unlock(p), setHeld(false), enter())} onForgot={() => setStage('recover')} held={held} />
+        <Unlock onUnlock={async (p) => enterOrShow(await vault.unlock(p))} onForgot={() => setStage('recover')} held={held} />
       )}
       {stage === 'recover' && (
         <Recover
@@ -103,6 +149,19 @@ export function Gate({ vault, guard, children }: { vault: Vault; guard: Guard; c
         />
       )}
     </>
+  )
+}
+
+/** The browser refused to open its storage. Never start empty here: the bills may be fine. */
+export function CantOpen() {
+  return (
+    <Card title="Your bills can’t be opened right now">
+      <p>The browser didn’t let the app reach its storage. Nothing was deleted. Close other windows of this app, then try again.</p>
+      <p>If it keeps happening, restart the phone, check that it isn’t out of space, and don’t use a private window. Don’t clear the browser’s data, because that deletes your bills.</p>
+      <button type="button" className="button" onClick={() => location.reload()}>
+        Try again
+      </button>
+    </Card>
   )
 }
 
@@ -166,7 +225,7 @@ export function useNewPasscode() {
   const [errors, setErrors] = useState<{ first?: string; second?: string }>({})
   const check = (): string | null => {
     const weak = passcodeProblem(first)
-    const found = weak ? { first: weak } : first !== second ? { second: 'The two don’t match. Type it again.' } : {}
+    const found = weak ? { first: weak } : tidyPasscode(first) !== tidyPasscode(second) ? { second: 'The two don’t match. Type it again.' } : {}
     setErrors(found)
     return Object.keys(found).length ? null : first
   }
@@ -180,7 +239,7 @@ export function useNewPasscode() {
   return { fields, check, clear }
 }
 
-function NewPasscode(p: { title: string; text: string; button: string; onSet: (passcode: string) => Promise<void> }) {
+function NewPasscode(p: { title: string; text: string; button: string; extra?: ReactNode; onSet: (passcode: string) => Promise<void> }) {
   const { fields, check } = useNewPasscode()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -199,6 +258,7 @@ function NewPasscode(p: { title: string; text: string; button: string; onSet: (p
   return (
     <Card title={p.title}>
       <p>{p.text}</p>
+      {p.extra}
       <form onSubmit={submit} noValidate>
         {fields}
         {error && <p className="error" role="alert">{error}</p>}
@@ -210,11 +270,11 @@ function NewPasscode(p: { title: string; text: string; button: string; onSet: (p
   )
 }
 
-function RecoveryCode({ code, onDone }: { code: string; onDone: () => void }) {
+export function RecoveryCode({ code, button, onDone }: { code: string; button: string; onDone: () => void }) {
   const [kept, setKept] = useState(false)
   const [note, setNote] = useState('')
   return (
-    <Card title="Keep this recovery code">
+    <>
       <p>It’s the only way back in if you forget the passcode. Write it on paper or put it in your password manager. It won’t be shown again.</p>
       <p className="code">{code}</p>
       <button
@@ -234,9 +294,9 @@ function RecoveryCode({ code, onDone }: { code: string; onDone: () => void }) {
         I’ve kept the code somewhere safe
       </label>
       <button type="button" className="button" disabled={!kept} onClick={onDone}>
-        Open my bills
+        {button}
       </button>
-    </Card>
+    </>
   )
 }
 

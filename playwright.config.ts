@@ -17,8 +17,8 @@ export default defineConfig({
     { name: 'iphone', use: { ...devices['iPhone 15'] } },
   ],
   webServer: [
-    { command: 'npx vite preview --port 4173 --strictPort', url: 'http://localhost:4173/' },
-    // A second copy that one test replaces with a "new version" while the app is open.
-    { command: 'node test/e2e/copy-build.mjs && npx vite preview --outDir dist-next --port 4174 --strictPort', url: 'http://localhost:4174/' },
+    { command: 'npx vite preview --port 4173 --strictPort --bypass-lock', url: 'http://localhost:4173/' },
+    // Two servers on purpose, so Vite's one-at-a-time lock is off. The second is a copy that one test replaces with a "new version" while the app is open.
+    { command: 'node test/e2e/copy-build.mjs && npx vite preview --outDir dist-next --port 4174 --strictPort --bypass-lock', url: 'http://localhost:4174/' },
   ],
 })

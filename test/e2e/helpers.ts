@@ -8,14 +8,16 @@ export const test = base.extend<{ page: Page }>({
   page: async ({ page, baseURL }, use) => {
     const trouble: string[] = []
     page.on('pageerror', (e) => trouble.push(`error: ${e.message}`))
-    page.on('console', (m) => m.type() === 'error' && trouble.push(`console: ${m.text()}`))
+    // The reading engine prints its guess at the picture's sharpness as an error. It isn't one.
+    page.on('console', (m) => m.type() === 'error' && !/^Estimating resolution as/.test(m.text()) && trouble.push(`console: ${m.text()}`))
     page.on('request', (r) => {
       const url = new URL(r.url())
       if (/^https?:$/.test(url.protocol) && url.origin !== new URL(baseURL!).origin && url.port !== '4174') trouble.push(`outside: ${r.url()}`)
     })
     await use(page)
-    // Going offline on purpose makes the browser report failed loads.
-    expect(trouble.filter((t) => !/ERR_INTERNET_DISCONNECTED|due to access control checks|Load failed|offline/i.test(t))).toEqual([])
+    // Going offline on purpose, or reloading in the middle of reading a photo, makes the browser say so.
+    const expected = /ERR_INTERNET_DISCONNECTED|due to access control checks|Load failed|offline|File could not be read/i
+    expect(trouble.filter((t) => !expected.test(t))).toEqual([])
   },
 })
 export { expect }

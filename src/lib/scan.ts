@@ -27,6 +27,7 @@ export async function openBillFile(file: File): Promise<Opened> {
   canvas.width = Math.round(bitmap.width * scale)
   canvas.height = Math.round(bitmap.height * scale)
   const ctx = canvas.getContext('2d')!
+  ctx.imageSmoothingQuality = 'high' // Safari's default blurs small print
   ctx.fillStyle = '#fff'
   ctx.fillRect(0, 0, canvas.width, canvas.height)
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
@@ -160,7 +161,9 @@ async function forReading(image: Blob): Promise<HTMLCanvasElement> {
   const small = document.createElement('canvas')
   small.width = Math.max(8, Math.round(w / 48))
   small.height = Math.max(8, Math.round(h / 48))
-  small.getContext('2d')!.drawImage(canvas, 0, 0, small.width, small.height)
+  const sctx = small.getContext('2d')!
+  sctx.imageSmoothingQuality = 'high' // an average of the paper, not a few stray dots of print
+  sctx.drawImage(canvas, 0, 0, small.width, small.height)
   const light = document.createElement('canvas')
   light.width = w
   light.height = h
